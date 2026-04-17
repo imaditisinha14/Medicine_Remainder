@@ -1,0 +1,169 @@
+from tkinter import *
+import sqlite3
+import schedule
+import time
+import threading
+import pyttsx3
+from datetime import datetime
+
+engine = pyttsx3.init()
+
+# ---------- DATABASE ----------
+def init_db():
+    conn = sqlite3.connect("medicines.db")
+    c = conn.cursor()
+    c.execute("""CREATE TABLE IF NOT EXISTS meds(
+        name TEXT,
+        dose TEXT,
+        time TEXT
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS logs(
+        name TEXT,
+        date TEXT,
+        status TEXT
+    )""")
+    conn.commit()
+    conn.close()
+
+init_db()
+
+# ---------- SAVE MEDICINE ----------
+def save_medicine():
+    name = e1.get()
+    dose = e2.get()
+    time_val = e3.get()
+
+    conn = sqlite3.connect("medicines.db")
+    c = conn.cursor()
+
+    # check duplicate time
+    c.execute("SELECT * FROM meds WHERE time=?", (time_val,))
+    if c.fetchone():
+        print("Medicine already set for this time!")
+        conn.close()
+        return
+
+    c.execute("INSERT INTO meds VALUES (?,?,?)", (name, dose, time_val))
+    conn.commit()
+    conn.close()
+
+    e1.delete(0, END)
+    e2.delete(0, END)
+    e3.delete(0, END)
+
+# ---------- DELETE ----------
+def delete_medicine(name):
+    conn = sqlite3.connect("medicines.db")
+    c = conn.cursor()
+    c.execute("DELETE FROM meds WHERE name=?", (name,))
+    conn.commit()
+    conn.close()
+
+# ---------- SHOW MEDICINES ----------
+def show_medicines():
+    win = Tk()
+    win.title("Saved Medicines")
+
+    conn = sqlite3.connect("medicines.db")
+    c = conn.cursor()
+    c.execute("SELECT * FROM meds")
+    rows = c.fetchall()
+    conn.close()
+
+    for row in rows:
+        Label(win, text=f"{row[0]} | {row[1]} | {row[2]}").pack()
+        Button(win, text="Delete",
+               command=lambda n=row[0]: delete_medicine(n)).pack()
+
+# ---------- HISTORY ----------
+def show_history():
+    win = Tk()
+    win.title("History")
+
+    conn = sqlite3.connect("medicines.db")
+    c = conn.cursor()
+    c.execute("SELECT * FROM logs")
+    rows = c.fetchall()
+    conn.close()
+
+    for row in rows:
+        Label(win, text=f"{row[0]} | {row[1]} | {row[2]}").pack()
+
+# ---------- POPUP ----------
+def popup(name):
+    pop = Tk()
+    pop.title("Reminder")
+
+    Label(pop, text=f"Take medicine: {name}").pack(pady=10)
+
+    def taken():
+        log_status(name, "Taken")
+        pop.destroy()
+
+    Button(pop, text="Taken", command=taken).pack()
+
+    pop.after(30000, lambda: log_status(name, "Missed"))
+
+def log_status(name, status):
+    conn = sqlite3.connect("medicines.db")
+    c = conn.cursor()
+    c.execute("INSERT INTO logs VALUES (?,?,?)",
+              (name, datetime.now().strftime("%Y-%m-%d"), status))
+    conn.commit()
+    conn.close()
+
+# ---------- CHECK TIME ----------
+def check_time():
+    now = datetime.now().strftime("%H:%M")
+
+    conn = sqlite3.connect("medicines.db")
+    c = conn.cursor()
+    c.execute("SELECT * FROM meds WHERE time=?", (now,))
+    rows = c.fetchall()
+    conn.close()
+
+    for row in rows:
+        engine.say(f"Time to take {row[0]}")
+        engine.runAndWait()
+        popup(row[0])
+
+# ---------- THREAD ----------
+def run_schedule():
+    schedule.every(1).minutes.do(check_time)
+    while True:
+        schedule.run_pending()
+        time.sleep(1)
+
+threading.Thread(target=run_schedule, daemon=True).start()
+
+# ---------- CLOCK ----------
+def update_clock():
+    clock_label.config(
+        text=datetime.now().strftime("%d-%m-%Y  %H:%M:%S"))
+    root.after(1000, update_clock)
+
+# ---------- UI ----------
+root = Tk()
+root.title("Medicine Reminder")
+
+clock_label = Label(root, font=("Arial", 12))
+clock_label.pack()
+update_clock()
+
+Label(root, text="Medicine Name").pack()
+e1 = Entry(root)
+e1.pack()
+
+Label(root, text="Dose").pack()
+e2 = Entry(root)
+e2.pack()
+
+Label(root, text="Time (HH:MM)").pack()
+e3 = Entry(root)
+e3.pack()
+
+Button(root, text="Save Medicine", command=save_medicine).pack(pady=5)
+Button(root, text="View Medicines", command=show_medicines).pack(pady=5)
+Button(root, text="View History", command=show_history).pack(pady=5)
+
+root.mainloop()
